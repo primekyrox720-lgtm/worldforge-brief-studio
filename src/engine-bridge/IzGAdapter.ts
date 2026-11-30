@@ -663,7 +663,20 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
     const token=++this.modelToken;const obj=await buildPhotoModel(url,depth,mode,points);if(token!==this.modelToken){disposeObject(obj);return;}
     ++this.inspectToken;this.clearInspect();this.transform?.detach();this.inspectGroup.visible=true;this.worldGroup.visible=false;this.editGroup.visible=false;this.grid.visible=true;this.inspectGroup.add(obj);this.setWireframe(this.wireframe);this.frameObject(obj);
   }
-  exportModel(){return exportGLB(this.inspectGroup);}
+  async exportModel(){
+    // Inspection translucency must never become the exported asset material.
+    const copy=this.inspectGroup.clone(true);
+    const materials:THREE.Material[]=[];
+    copy.traverse(c=>{if(c instanceof THREE.Mesh){
+      const clones=(Array.isArray(c.material)?c.material:[c.material]).map((material:THREE.Material)=>{
+        const m=material.clone();materials.push(m);
+        if(m instanceof THREE.MeshStandardMaterial){m.wireframe=false;m.transparent=false;m.opacity=1;m.depthWrite=true;}
+        return m;
+      });
+      c.material=Array.isArray(c.material)?clones:clones[0]??c.material;
+    }});
+    try{return await exportGLB(copy);}finally{materials.forEach(m=>m.dispose());}
+  }
   setWireframe(enabled:boolean){this.wireframe=enabled;this.inspectGroup.traverse(c=>{if(c instanceof THREE.Mesh){const ms=Array.isArray(c.material)?c.material:[c.material];for(const m of ms)if(m instanceof THREE.MeshStandardMaterial){m.wireframe=enabled;m.transparent=enabled;m.opacity=enabled?.35:1;m.depthWrite=!enabled;}}});}
   sculpt(enabled:boolean,strength:number,radius:number){this.sculptSettings={enabled,strength,radius};if(this.controls)this.controls.enabled=!enabled;}
   private onSculptDown=(e:PointerEvent)=>{if(this.sculptSettings.enabled){this.sculptDown=true;this.onSculptMove(e);}};

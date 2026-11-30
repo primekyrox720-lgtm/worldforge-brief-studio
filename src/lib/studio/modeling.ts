@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
+import { estimateSilhouette } from "./photo-silhouette";
 export type Primitive = "box" | "sphere" | "cylinder" | "cone" | "torus";
 export interface ModelPart {
   id: string;
@@ -51,7 +52,22 @@ export async function exportGLB(object: THREE.Object3D, animations: THREE.Animat
   if (!(result instanceof ArrayBuffer)) throw new Error("Échec de l’export GLB.");
   return new Blob([result], { type: "model/gltf-binary" });
 }
-export type PhotoMode = "relief" | "extrude" | "lathe";
+export type PhotoMode = "relief" | "extrude" | "lathe" | "xray";
+export function buildEstimatedVolume(contour: [number, number][], aspect: number, depth: number) {
+  if (contour.length < 3 || !Number.isFinite(depth) || depth <= 0) throw new Error("Contour ou profondeur invalide.");
+  const shape = new THREE.Shape(contour.map(([x, y]) => new THREE.Vector2((x - 0.5) * 2 * aspect, (0.5 - y) * 2)));
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, steps: 8 });
+  geo.translate(0, 0, -depth / 2);
+  const pos = geo.getAttribute("position");
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uv[i * 2] = pos.getX(i) / (2 * aspect) + 0.5;
+    uv[i * 2 + 1] = pos.getY(i) / 2 + 0.5;
+  }
+  geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  return geo;
+}
 export async function buildPhotoModel(
   url: string,
   depth: number,
@@ -89,6 +105,14 @@ export async function buildPhotoModel(
     }
     pos.needsUpdate = true;
     geo.computeVertexNormals();
+  } else if (mode === "xray") {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Capture indisponible");
+    ctx.drawImage(image, 0, 0, 128, 128);
+    const contour = points.length >= 3 ? points : estimateSilhouette(ctx.getImageData(0, 0, 128, 128).data, 128, 128);
+    geo = buildEstimatedVolume(contour, aspect, depth);
   } else {
     if (points.length < 3) throw new Error("Trace au moins trois points sur la photo.");
     const pts = points.map(([x, y]) => new THREE.Vector2((x - 0.5) * 2 * aspect, (0.5 - y) * 2));
@@ -122,6 +146,7 @@ export async function buildPhotoModel(
     new THREE.MeshStandardMaterial({ map: texture, roughness: 0.65, side: THREE.DoubleSide }),
   );
   mesh.name = "photo-reconstruction";
+  if (mode === "xray") mesh.userData = { reconstruction: "estimated-silhouette-extrusion", hiddenFaces: "estimated", depth };
   mesh.position.y = 1;
   mesh.castShadow = mesh.receiveShadow = true;
   const root = new THREE.Group();

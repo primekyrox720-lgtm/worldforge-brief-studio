@@ -257,7 +257,9 @@ export function StudioChat({ threadId }: { threadId: string }) {
         ? {
             ...m,
             parts: m.parts.map((p) =>
-              p.type === "dynamic-tool" ? { ...p, output: { ...proposal, applied: true } } : p,
+              p.type === "dynamic-tool" && p.state === "output-available"
+                ? { ...p, output: { ...proposal, applied: true } }
+                : p,
             ),
           }
         : m,

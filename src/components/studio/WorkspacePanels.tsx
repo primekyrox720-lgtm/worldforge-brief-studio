@@ -36,6 +36,7 @@ interface ModelState {
   photoMode: PhotoMode;
   depth: number;
   reference: boolean;
+  reconstructionKey: string | null;
   set: (s: Partial<ModelState>) => void;
 }
 const useModeler = create<ModelState>((set) => ({
@@ -46,6 +47,7 @@ const useModeler = create<ModelState>((set) => ({
   photoMode: "relief",
   depth: 0.3,
   reference: true,
+  reconstructionKey: null,
   set,
 }));
 const types: { type: Primitive; name: string; icon: typeof Box }[] = [
@@ -115,6 +117,8 @@ export function ModelingPanel({
   const photoInput = useRef<HTMLInputElement>(null);
   const part = m.parts.find((p) => p.id === m.selected);
   const projectId = useStudio((s) => s.projectId);
+  const reconstructionKey = JSON.stringify([m.photo, m.photoMode, m.depth, m.points]);
+  const photoReady = !m.photo || m.reference || m.reconstructionKey === reconstructionKey;
   useEffect(() => {
     if (side !== "inspector" || !adapter) return;
     if (!m.photo || m.reference) adapter.previewModel(m.parts);
@@ -136,7 +140,7 @@ export function ModelingPanel({
   const update = (patch: Partial<ModelPart>) =>
     m.set({ parts: m.parts.map((p) => (p.id === m.selected ? { ...p, ...patch } : p)) });
   const save = async (download: boolean) => {
-    if (!adapter) return;
+    if (!adapter || !photoReady) return;
     setBusy(true);
     try {
       const blob = await adapter.exportModel();
@@ -283,6 +287,14 @@ export function ModelingPanel({
                 />{" "}
                 Photo de référence uniquement
               </label>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3 w-full"
+                onClick={() => m.set({ reference: false, photoMode: "xray" })}
+              >
+                <ScanLine /> Rayon X · volume estimé
+              </Button>
             </>
           )}
         </div>
@@ -347,6 +359,7 @@ export function ModelingPanel({
           <label className="block text-xs">
             Reconstruction
             <select
+              aria-label="Reconstruction"
               className="mt-1 w-full rounded border border-input bg-background p-2"
               value={m.photoMode}
               onChange={(e) => m.set({ photoMode: e.target.value as PhotoMode })}
@@ -354,6 +367,7 @@ export function ModelingPanel({
               <option value="relief">Relief 2,5D (luminance)</option>
               <option value="extrude">Volume par contour</option>
               <option value="lathe">Révolution du profil</option>
+              <option value="xray">Rayon X · faces arrière estimées</option>
             </select>
           </label>
           <label className="block text-xs">
@@ -376,7 +390,9 @@ export function ModelingPanel({
               setBusy(true);
               try {
                 await adapter.previewPhoto(m.photo, m.depth, m.photoMode, m.points);
-                toast.success("Reconstruction affichée");
+                m.set({ reconstructionKey });
+                if (m.photoMode === "xray") setWire(true);
+                toast.success(m.photoMode === "xray" ? "Maillage fermé généré — faces arrière estimées" : "Reconstruction affichée");
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : "Reconstruction impossible");
               } finally {
@@ -384,16 +400,17 @@ export function ModelingPanel({
               }
             }}
           >
-            <ScanLine /> Reconstruire le volume
+            <ScanLine /> {busy ? "Calcul du maillage…" : m.photoMode === "xray" ? "Générer le maillage estimé" : "Reconstruire le volume"}
           </Button>
           <p className="text-xs text-warning">
-            Une image ne révèle pas les faces cachées. Le relief et les volumes sont approximatifs ;
-            importe plusieurs vues pour modéliser fidèlement.
+            {m.photoMode === "xray"
+              ? "Faces cachées estimées, non observées. Silhouette convexe automatique ou contour tracé ; arrière plat, épaisseur réglable. Aucun détail invisible n’est récupéré."
+              : "Une image ne révèle pas les faces cachées. Le relief et les volumes sont approximatifs."}
           </p>
         </div>
       )}
       <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-        <Button size="sm" variant={wire ? "secondary" : "outline"} onClick={() => setWire(!wire)}>
+        <Button size="sm" aria-pressed={wire} variant={wire ? "secondary" : "outline"} onClick={() => setWire(!wire)}>
           <ScanLine /> Rayons X / maillage
         </Button>
         <Button
@@ -455,7 +472,7 @@ export function ModelingPanel({
         </select>
         <Button
           className="w-full"
-          disabled={busy || (!m.parts.length && !m.photo)}
+          disabled={busy || !photoReady || (!m.parts.length && (!m.photo || m.reference))}
           onClick={() => void save(false)}
         >
           <Save /> Utiliser dans le projet
@@ -463,7 +480,7 @@ export function ModelingPanel({
         <Button
           className="w-full"
           variant="outline"
-          disabled={busy || (!m.parts.length && !m.photo)}
+          disabled={busy || !photoReady || (!m.parts.length && (!m.photo || m.reference))}
           onClick={() => void save(true)}
         >
           <Download /> Télécharger .glb
