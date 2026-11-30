@@ -6,5 +6,6 @@
 - [ ] 3. Placement libre de tous les modèles et simulation physique réelle
 - [ ] 4. Recherche de modèles réalistes sous licence ouverte et rendu PBR de qualité réglable
 - [ ] 5. Corrections IA visibles et comparaison avant/après
-- [ ] 6. Chat IA contextualisé — choix de discussions en attente
+- [ ] 6. Chat IA contextualisé : discussions séparées par projet, historique local et URLs propres
+- [ ] Capture : inspection translucide « rayons X » du modèle reconstruit ; aucune récupération réelle des faces invisibles
 - [ ] 7. Vérifications navigateur et tests

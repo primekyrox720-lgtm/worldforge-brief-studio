@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Boxes, CheckCircle2, Download, Gamepad2, Hammer, Lock, LogOut, Play, Square, Upload, Wand2 } from "lucide-react";
+import { Bot, Boxes, CheckCircle2, Download, Gamepad2, Hammer, Lock, LogOut, Play, Square, Upload, Wand2, Save, Move, PencilRuler, Search, MessageSquare } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -7,7 +8,12 @@ import type { IzGEngineAdapter } from "@/engine-bridge/IzGAdapter";
 import type { AnimationClipName, AssetItem, ProjectBlueprint } from "@/engine-bridge/EngineTypes";
 import { buildManifest, toValidated } from "@/engine-bridge/blueprint";
 import { SPECIALISTS, specialistsFor, type Specialist } from "@/engine-bridge/specialists";
-import { allAssets, useStudio } from "@/store/studio";
+import { allAssets, useStudio, saveCurrentProject, projectSnapshot } from "@/store/studio";
+import { exportProject, storeModel } from "@/lib/studio/local-projects";
+import { convertFiles, MODEL_FORMATS } from "@/lib/studio/converter";
+import { ModelingPanel, ConverterPanel, ScenePanel } from "./WorkspacePanels";
+import { AssetResearch } from "./AssetResearch";
+import { ThreadLauncher } from "./ThreadLauncher";
 import { EngineViewport } from "./EngineViewport";
 import { ParamsPanel } from "./ParamsPanel";
 import { StatusBadge } from "./StatusBadge";
@@ -26,13 +32,14 @@ function exportManifest(bp: ProjectBlueprint) {
 }
 
 export function Studio() {
-  const bp = useStudio((s) => s.blueprint)!;
+  const bp = useStudio((s) => s.blueprint);
+  const saveStatus = useStudio(s=>s.saveStatus);
   const tab = useStudio((s) => s.tab);
   const setTab = useStudio((s) => s.setTab);
   const setBlueprint = useStudio((s) => s.setBlueprint);
   const [adapter, setAdapter] = useState<IzGEngineAdapter | null>(null);
   const [playing, setPlaying] = useState(false);
-  const cat = bp.categories.find((c) => c.id === tab);
+  const cat = bp?.categories.find((c) => c.id === tab);
   const validatedCount = allAssets(bp).filter((a) => a.status === "validated").length;
 
   useEffect(() => {
@@ -41,7 +48,9 @@ export function Studio() {
     setPlaying(false);
   }, [tab, adapter]);
 
-  const tabs = [...bp.categories.map((c) => ({ id: c.id, name: c.name, icon: null as React.ReactNode })), { id: "agents", name: "Studio AI Specialists", icon: <Bot className="size-3.5" /> }, { id: "build", name: "Plan de construction & Assemblage monde", icon: <Hammer className="size-3.5" /> }];
+  if (!bp) return null;
+
+  const tabs = [...bp.categories.map((c) => ({ id: c.id, name: c.name, icon: null as React.ReactNode })), {id:"model",name:"Modélisation",icon:<PencilRuler className="size-3.5"/>},{id:"convert",name:"Convertisseur",icon:<Upload className="size-3.5"/>},{id:"catalog",name:"Assets réalistes",icon:<Search className="size-3.5"/>},{id:"world",name:"Placement libre",icon:<Move className="size-3.5"/>},{id:"chat",name:"Chat du studio",icon:<MessageSquare className="size-3.5"/>}, { id: "agents", name: "Studio AI Specialists", icon: <Bot className="size-3.5" /> }, { id: "build", name: "Plan de construction & Assemblage monde", icon: <Hammer className="size-3.5" /> }];
 
   return (
     <div className="flex h-dvh flex-col bg-background">
@@ -52,21 +61,24 @@ export function Studio() {
           <span className="truncate text-xs text-muted-foreground">/ {bp.name}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2 sm:ml-auto">
+          <span className={`hidden text-xs sm:inline ${saveStatus==="error"?"text-destructive":"text-muted-foreground"}`} role="status">{saveStatus==="saving"?"Sauvegarde…":saveStatus==="saved"?"Enregistré sur cet appareil":saveStatus==="error"?"Échec de sauvegarde":"Projet local"}</span>
+          <Button size="icon" variant="ghost" aria-label="Sauvegarder le projet" title="Sauvegarder le projet" onClick={()=>void saveCurrentProject().then(()=>toast.success("Projet enregistré")).catch(()=>toast.error("Sauvegarde impossible"))}><Save/></Button>
+          <Button size="icon" variant="outline" aria-label="Exporter le projet complet .paz" title="Exporter le projet complet .paz" onClick={()=>{const p=projectSnapshot();if(p)void exportProject(p).then(()=>toast.success("Archive complète exportée")).catch(()=>toast.error("Export impossible"));}}><Download/></Button>
           <span className="hidden font-mono text-xs text-muted-foreground sm:inline">{validatedCount} validé(s)</span>
           <Button size="sm" onClick={() => exportManifest(bp)}><Download /> <span className="hidden sm:inline">Exporter la config JSON du projet</span></Button>
-          <Button size="icon" variant="ghost" aria-label="Nouveau projet" onClick={() => setBlueprint(null)}><LogOut /></Button>
+          <Button size="icon" variant="ghost" aria-label="Mes projets" onClick={() => void saveCurrentProject().then(()=>setBlueprint(null)).catch(()=>toast.error("Enregistre une archive avant de quitter : sauvegarde impossible."))}><LogOut /></Button>
         </div>
       </header>
       <nav className="flex gap-1 overflow-x-auto border-b border-border px-2" role="tablist">
         {tabs.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium transition-colors ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+          <Button variant="ghost" key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`h-auto flex shrink-0 items-center gap-1.5 rounded-none border-b-2 px-3 py-2 text-xs font-medium transition-colors ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
             {t.icon}{t.name}
-          </button>
+          </Button>
         ))}
       </nav>
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[260px_minmax(0,1fr)_340px] lg:overflow-hidden">
         <aside className="order-2 min-h-0 overflow-y-auto border-border p-3 lg:order-1 lg:border-r">
-          {cat ? <AssetList categoryId={cat.id} /> : tab === "agents" ? <AgentRoster /> : <BuildSteps adapter={adapter} bp={bp} />}
+          {cat ? <AssetList categoryId={cat.id} /> : tab === "model" ? <ModelingPanel side="tools" adapter={adapter}/> : tab === "world" ? <ScenePanel side="list" adapter={adapter}/> : tab === "catalog" ? <p className="text-sm font-medium">Poly Haven · modèles scannés CC0</p> : tab === "convert" ? <p className="text-sm font-medium">Conversion locale · fichiers et textures</p> : tab === "chat" ? <ThreadLauncher/> : tab === "agents" ? <AgentRoster /> : <BuildSteps adapter={adapter} bp={bp} />}
         </aside>
         <section className="order-1 flex min-h-[55vh] flex-col gap-2 p-3 lg:order-2 lg:min-h-0">
           <EngineViewport onAdapter={setAdapter}>
@@ -75,7 +87,7 @@ export function Studio() {
           <ViewportBar adapter={adapter} playing={playing} setPlaying={setPlaying} />
         </section>
         <aside className="order-3 min-h-0 overflow-y-auto border-border p-3 lg:border-l">
-          {cat ? <Inspector adapter={adapter} categoryId={cat.id} /> : tab === "agents" ? <AgentsWorkbench /> : <BuildSummary bp={bp} />}
+          {cat ? <Inspector adapter={adapter} categoryId={cat.id} /> : tab === "model" ? <ModelingPanel side="inspector" adapter={adapter}/> : tab === "world" ? <ScenePanel side="inspector" adapter={adapter}/> : tab === "convert" ? <ConverterPanel adapter={adapter}/> : tab === "catalog" ? <AssetResearch/> : tab === "chat" ? <p className="text-sm text-muted-foreground">Discussions et intentions conservées avec ce projet sur cet appareil.</p> : tab === "agents" ? <AgentsWorkbench /> : <BuildSummary bp={bp} />}
         </aside>
       </div>
     </div>
@@ -115,13 +127,14 @@ function Inspector({ adapter, categoryId }: { adapter: IzGEngineAdapter | null; 
   const { updateAsset, log } = useStudio.getState();
   const refine = useRefine();
   const [req, setReq] = useState("");
+  const [before,setBefore]=useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!adapter || !asset) return;
     adapter.resetWorld();
-    void adapter.inspectAsset({ name: asset.name, kind: asset.kind, glbUrl: asset.glbUrl, params: asset.params });
-  }, [adapter, asset?.id, asset?.glbUrl, asset?.params]); // eslint-disable-line react-hooks/exhaustive-deps
+    void adapter.inspectAsset({ name: asset.name, kind: asset.kind, glbUrl: asset.glbUrl, params: before && asset.previousParams ? asset.previousParams : asset.params }).catch(e=>toast.error(e instanceof Error?e.message:"Modèle illisible"));
+  }, [adapter, asset?.id, asset?.glbUrl, asset?.params, before]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!asset) return <p className="text-sm text-muted-foreground">Aucun asset.</p>;
   const locked = asset.status === "validated";
@@ -139,21 +152,23 @@ function Inspector({ adapter, categoryId }: { adapter: IzGEngineAdapter | null; 
       </div>
 
       <div className="flex flex-wrap gap-2">
+        {!asset.glbUrl&&<p className="w-full text-xs text-warning">Aucun modèle 3D chargé. Importe, modélise ou recherche un asset réaliste.</p>}
         <Button size="sm" variant="secondary" disabled={locked || refine.isPending} onClick={() => refine.mutate({ asset, mode: "generate", request: "" })}><Wand2 /> Générer</Button>
-        <Button size="sm" variant="outline" disabled={locked} onClick={() => fileRef.current?.click()}><Upload /> Importer .glb</Button>
-        <input ref={fileRef} type="file" accept=".glb,.gltf" className="hidden" onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          updateAsset(asset.id, (a) => ({ ...a, glbUrl: URL.createObjectURL(f), fileName: f.name }));
-          log(asset.id, { kind: "import", request: f.name, summary: "Modèle importé dans l'inspecteur" });
+        <Button size="sm" variant="outline" disabled={locked} onClick={() => fileRef.current?.click()}><Upload /> Importer / Convertir</Button>
+        <Button size="sm" variant="outline" disabled={locked} onClick={()=>useStudio.getState().setTab("catalog")}><Search/> Chercher un modèle</Button>
+        <input ref={fileRef} type="file" multiple accept={MODEL_FORMATS} className="hidden" onChange={async (e) => {
+          const files = [...e.target.files??[]];
+          if (!files.length) return;
           e.target.value = "";
+          try { const result=await convertFiles(files);const glbUrl=await storeModel(asset.id,result.blob);updateAsset(asset.id, a=>({...a,glbUrl,fileName:result.name,params:{...a.params,color:"#ffffff"},source:{origin:"import"}}));log(asset.id,{kind:"import",request:result.name,summary:"Modèle converti, texturé et sauvegardé sur cet appareil"});toast.success("Modèle importé"); }catch(err){toast.error(err instanceof Error?err.message:"Import impossible");}
         }} />
         {locked ? (
           <Button size="sm" variant="outline" onClick={() => { updateAsset(asset.id, (a) => ({ ...a, status: "draft" })); log(asset.id, { kind: "unlock", request: "", summary: "Asset déverrouillé" }); }}><Lock /> Déverrouiller</Button>
         ) : (
-          <Button size="sm" className="bg-success text-background hover:bg-success/90" onClick={() => { updateAsset(asset.id, (a) => ({ ...a, status: "validated" })); log(asset.id, { kind: "validate", request: "", summary: "Validé pour le moteur" }); toast.success(`${asset.name} validé`); }}><CheckCircle2 /> Valider</Button>
+          <Button size="sm" disabled={!asset.glbUrl} className="bg-success text-background hover:bg-success/90" onClick={() => { updateAsset(asset.id, (a) => ({ ...a, status: "validated" })); log(asset.id, { kind: "validate", request: "", summary: "Validé pour le moteur" }); toast.success(`${asset.name} validé`); }}><CheckCircle2 /> Valider</Button>
         )}
       </div>
+      {asset.previousParams&&<div className="flex gap-2"><Button size="sm" variant={before?"secondary":"outline"} onClick={()=>setBefore(true)}>Avant</Button><Button size="sm" variant={!before?"secondary":"outline"} onClick={()=>setBefore(false)}>Après IA</Button></div>}
 
       <div className="rounded-md border border-border bg-card p-3">
         <label htmlFor="corr" className="mb-1.5 block text-xs font-medium text-muted-foreground">Demander une correction à l'IA</label>
@@ -321,6 +336,9 @@ function BuildSummary({ bp }: { bp: ProjectBlueprint }) {
 const CLIPS: AnimationClipName[] = ["Idle", "Walk", "Run", "Jump", "Drive"];
 
 function ViewportBar({ adapter, playing, setPlaying }: { adapter: IzGEngineAdapter | null; playing: boolean; setPlaying: (b: boolean) => void }) {
+  const [quality,setQuality]=useState<"mobile"|"high"|"ultra">("high");
+  const [exposure,setExposure]=useState(1.05);
+  useEffect(()=>adapter?.setRenderQuality(quality,exposure),[adapter,quality,exposure]);
   const tab = useStudio((s) => s.tab);
   const cat = useStudio((s) => s.blueprint?.categories.find((c) => c.id === tab));
   const showClips = cat?.kind === "character";
@@ -331,6 +349,8 @@ function ViewportBar({ adapter, playing, setPlaying }: { adapter: IzGEngineAdapt
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
+      <select aria-label="Qualité graphique" value={quality} onChange={e=>setQuality(e.target.value as "mobile"|"high"|"ultra")} className="max-w-full rounded border border-input bg-background p-1 text-xs"><option value="mobile">PBR · Mobile</option><option value="high">PBR · Haute qualité</option><option value="ultra">PBR · Ultra / ombres 4K</option></select>
+      <label className="flex items-center gap-1 text-xs text-muted-foreground">Exposition<input aria-label="Exposition" type="range" min=".4" max="2" step=".05" className="w-20 accent-primary" value={exposure} onChange={e=>setExposure(Number(e.target.value))}/></label>
       {showClips && CLIPS.map((c) => <Button key={c} size="sm" variant="ghost" className="font-mono text-xs" onClick={() => adapter?.setAnimation(c)}>{c}</Button>)}
       <div className="ml-auto flex gap-2">
         {playing ? (

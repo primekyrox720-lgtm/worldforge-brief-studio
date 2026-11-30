@@ -14,6 +14,10 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import { StudioPhysics } from "@/lib/studio/physics";
+import { buildManualModel, buildPhotoModel, exportGLB, disposeObject, type ModelPart, type PhotoMode } from "@/lib/studio/modeling";
 import type {
   AnimationClipName,
   AssetKind,
@@ -21,6 +25,7 @@ import type {
   PlaytestInput,
   ValidatedAssetItem,
   WorldBuildStep,
+  SceneInstance,
 } from "./EngineTypes";
 
 export interface InspectableAsset {
@@ -42,6 +47,15 @@ export interface IzGEngineAdapter {
   stopPlaytest(): void;
   setInput(input: Partial<PlaytestInput>): void;
   dispose(): void;
+  previewModel(parts: ModelPart[]): void;
+  previewPhoto(url: string, depth: number, mode: PhotoMode, points: [number, number][]): Promise<void>;
+  exportModel(): Promise<Blob>;
+  setWireframe(enabled: boolean): void;
+  sculpt(enabled: boolean, strength: number, radius: number): void;
+  showInstances(instances: SceneInstance[], assets: { id: string; asset: InspectableAsset }[]): Promise<void>;
+  selectInstance(id: string | null, mode: "translate" | "rotate" | "scale", onChange: (id: string, transform: Pick<SceneInstance, "position" | "rotation" | "scale">) => void): void;
+  simulatePhysics(enabled: boolean): Promise<void>;
+  setRenderQuality(quality: "mobile" | "high" | "ultra", exposure: number): void;
 }
 
 /* ---------- IZ-G module contracts (all optional) ---------- */
@@ -142,7 +156,8 @@ function rand(seed: number) {
 function surfaceTexture(look: Look, lanes: boolean): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = c.height = 256;
-  const g = c.getContext("2d")!;
+  const g = c.getContext("2d");
+  if (!g) throw new Error("Canvas indisponible");
   g.fillStyle = look.color;
   g.fillRect(0, 0, 256, 256);
   const r = rand(7);
@@ -173,7 +188,8 @@ function windowTexture(look: Look): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 128;
   c.height = 256;
-  const g = c.getContext("2d")!;
+  const g = c.getContext("2d");
+  if (!g) throw new Error("Canvas indisponible");
   g.fillStyle = look.color;
   g.fillRect(0, 0, 128, 256);
   const r = rand(3);
@@ -231,6 +247,20 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
   private frame = 0;
   private resizeObs: ResizeObserver | null = null;
   private inspectToken = 0;
+  private editGroup = new THREE.Group();
+  private transform: TransformControls | null = null;
+  private physics = new StudioPhysics();
+  private physicsReady: Promise<void> | null = null;
+  private simulating = false;
+  private editorInstances: SceneInstance[] = [];
+  private editToken = 0;
+  private wireframe = false;
+  private sculptSettings = { enabled: false, strength: 0.04, radius: 0.25 };
+  private sculptDown = false;
+  private transformCallback: ((id: string, t: Pick<SceneInstance, "position" | "rotation" | "scale">) => void) | null = null;
+  private renderSize: (() => void) | null = null;
+  private environmentTarget: THREE.WebGLRenderTarget | null = null;
+  private modelToken = 0;
 
   private playtest: { mode: PlaytestMode; target: THREE.Object3D; rig?: Rig; look: Look; speed: number; vy: number } | null = null;
   private players: { character?: { obj: THREE.Object3D; rig?: Rig; look: Look }; vehicle?: { obj: THREE.Object3D; look: Look } } = {};
@@ -274,7 +304,10 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
     panel("#ffffff", 3, [0, 8, 0], [10, 10]);
     panel("#ffd9b0", 1.6, [8, 2, 4], [6, 4]);
     panel("#9cc4ff", 1.4, [-8, 2, -3], [6, 4]);
-    this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    this.environmentTarget = pmrem.fromScene(envScene, 0.04);
+    this.scene.environment = this.environmentTarget.texture;
+    pmrem.dispose();
+    disposeObject(envScene);
 
     const hemi = new THREE.HemisphereLight("#cfd8e6", "#1c1f24", 0.6);
     const key = new THREE.DirectionalLight("#fff1dc", 2.2);
@@ -287,7 +320,10 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
     sc.far = 80;
     const rim = new THREE.DirectionalLight("#8fb4ff", 0.8);
     rim.position.set(-6, 5, -8);
-    this.scene.add(hemi, key, rim, this.grid, this.inspectGroup, this.worldGroup);
+    key.shadow.bias = -0.0001;
+    key.shadow.normalBias = 0.02;
+    this.scene.add(hemi, key, rim, this.grid, this.inspectGroup, this.worldGroup, this.editGroup);
+    this.editGroup.visible = false;
 
     const floor = new THREE.Mesh(new THREE.CircleGeometry(20, 48), new THREE.ShadowMaterial({ opacity: 0.35 }));
     floor.rotation.x = -Math.PI / 2;
@@ -300,6 +336,18 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
     this.controls.enableDamping = true;
     this.controls.target.set(0, 0.9, 0);
     this.controls.maxPolarAngle = Math.PI * 0.49;
+    this.loader.setMeshoptDecoder(MeshoptDecoder);
+    this.transform = new TransformControls(this.camera, renderer.domElement);
+    this.transform.setSize(0.85);
+    this.scene.add(this.transform.getHelper());
+    this.transform.addEventListener("dragging-changed", e => { if (this.controls) this.controls.enabled = !e.value; });
+    this.transform.addEventListener("mouseUp", () => {
+      const obj = this.transform?.object;
+      if (obj) this.transformCallback?.(obj.name, {position:obj.position.toArray(), rotation:[obj.rotation.x, obj.rotation.y, obj.rotation.z].map(v=>v*180/Math.PI) as [number,number,number], scale:obj.scale.toArray()});
+    });
+    renderer.domElement.addEventListener("pointerdown",this.onSculptDown);
+    renderer.domElement.addEventListener("pointermove",this.onSculptMove);
+    window.addEventListener("pointerup",this.onSculptUp);
 
     const resize = () => {
       const w = container.clientWidth || 1;
@@ -311,6 +359,7 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
       this.camera.updateProjectionMatrix();
     };
     resize();
+    this.renderSize = resize;
     this.resizeObs = new ResizeObserver(resize);
     this.resizeObs.observe(container);
 
@@ -339,6 +388,7 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
     this.updateAgents(dt, t);
     if (this.playtest) this.updatePlaytest(dt, t);
     else this.controls?.update();
+    if (this.simulating) this.physics.step(dt,(id,p,q)=>{const o=this.editGroup.getObjectByName(id);if(o){o.position.set(p.x,p.y,p.z);o.quaternion.set(q.x,q.y,q.z,q.w);}});
     this.renderer.render(this.scene, this.camera);
     if (++this.frame === 2 && this.container) this.container.dataset["sceneReady"] = "true";
   };
@@ -521,6 +571,8 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
       try {
         const src = await this.loadGlb(glbUrl);
         const obj = cloneSkinned(src);
+        // Materials must be per-instance: edits never mutate the cached imported model.
+        obj.traverse(c=>{if(c instanceof THREE.Mesh){const materials=Array.isArray(c.material)?c.material:[c.material];const cloned=materials.map(m=>{const copy=m.clone();if(copy instanceof THREE.MeshStandardMaterial){if(!copy.map)copy.color.set(look.color);copy.roughness=look.roughness;copy.metalness=Math.max(copy.metalness,look.reflectivity*.3);copy.envMapIntensity=1.2;}return copy;});c.material=Array.isArray(c.material)?cloned:cloned[0]??c.material;}});
         normalize(obj, kind, look);
         const wrapper = new THREE.Group();
         wrapper.add(obj);
@@ -528,16 +580,22 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
         const mixer = clips.length ? new THREE.AnimationMixer(obj) : undefined;
         return mixer ? { obj: wrapper, mixer, clips } : { obj: wrapper };
       } catch (err) {
-        console.warn("[IzGAdapter] GLB failed, falling back to procedural mesh", err);
+        console.warn("[IzGAdapter] GLB failed", err);
+        throw new Error("Impossible de charger le modèle 3D : vérifie le fichier et ses textures.");
       }
     }
-    return this.buildProcedural(kind, look);
+    throw new Error("Importe, modélise ou télécharge un vrai modèle avant de l’assembler.");
   }
 
   /* ----- inspection ----- */
   async inspectAsset(asset: InspectableAsset | null) {
     const token = ++this.inspectToken;
-    if (!asset) {
+    this.transform?.detach();
+    this.editGroup.visible=false;
+    this.inspectGroup.visible=true;
+    this.worldGroup.visible=false;
+    this.grid.visible=true;
+    if (!asset || !asset.glbUrl) {
       this.clearInspect();
       return;
     }
@@ -554,6 +612,7 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
     this.inspectGroup.visible = true;
     this.worldGroup.visible = false;
     this.grid.visible = true;
+    this.setWireframe(this.wireframe);
     if (!this.playtest) this.frameObject(res.obj);
   }
 
@@ -593,6 +652,40 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
     this.players = {};
     this.modules.WorldStreamer?.clear?.();
   }
+
+  previewModel(parts:ModelPart[]) {
+    ++this.modelToken; ++this.inspectToken;
+    this.clearInspect();this.transform?.detach();this.inspectGroup.visible=true;this.worldGroup.visible=false;this.editGroup.visible=false;this.grid.visible=true;
+    this.inspectGroup.add(buildManualModel(parts));this.setWireframe(this.wireframe);
+    if(parts.length)this.frameObject(this.inspectGroup);
+  }
+  async previewPhoto(url:string,depth:number,mode:PhotoMode,points:[number,number][]) {
+    const token=++this.modelToken;const obj=await buildPhotoModel(url,depth,mode,points);if(token!==this.modelToken){disposeObject(obj);return;}
+    ++this.inspectToken;this.clearInspect();this.transform?.detach();this.inspectGroup.visible=true;this.worldGroup.visible=false;this.editGroup.visible=false;this.grid.visible=true;this.inspectGroup.add(obj);this.setWireframe(this.wireframe);this.frameObject(obj);
+  }
+  exportModel(){return exportGLB(this.inspectGroup);}
+  setWireframe(enabled:boolean){this.wireframe=enabled;this.inspectGroup.traverse(c=>{if(c instanceof THREE.Mesh){const ms=Array.isArray(c.material)?c.material:[c.material];for(const m of ms)if(m instanceof THREE.MeshStandardMaterial){m.wireframe=enabled;m.transparent=enabled;m.opacity=enabled?.35:1;m.depthWrite=!enabled;}}});}
+  sculpt(enabled:boolean,strength:number,radius:number){this.sculptSettings={enabled,strength,radius};if(this.controls)this.controls.enabled=!enabled;}
+  private onSculptDown=(e:PointerEvent)=>{if(this.sculptSettings.enabled){this.sculptDown=true;this.onSculptMove(e);}};
+  private onSculptUp=()=>{this.sculptDown=false;};
+  private onSculptMove=(e:PointerEvent)=>{if(!this.sculptDown||!this.sculptSettings.enabled||!this.renderer)return;const rect=this.renderer.domElement.getBoundingClientRect();const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),this.camera);const hit=ray.intersectObjects(this.inspectGroup.children,true)[0];if(!hit||!(hit.object instanceof THREE.Mesh))return;const mesh=hit.object;const pos=mesh.geometry.getAttribute("position");const normal=hit.face?.normal??new THREE.Vector3(0,0,1);const local=mesh.worldToLocal(hit.point.clone());const v=new THREE.Vector3();for(let i=0;i<pos.count;i++){v.fromBufferAttribute(pos,i);const d=v.distanceTo(local);if(d<this.sculptSettings.radius){v.addScaledVector(normal,this.sculptSettings.strength*(1-d/this.sculptSettings.radius));pos.setXYZ(i,v.x,v.y,v.z);}}pos.needsUpdate=true;mesh.geometry.computeVertexNormals();mesh.geometry.computeBoundingSphere();};
+  async showInstances(instances:SceneInstance[],assets:{id:string;asset:InspectableAsset}[]){
+    const token=++this.editToken; ++this.inspectToken;this.stopPlaytest();this.simulating=false;this.transform?.detach();this.inspectGroup.visible=false;this.worldGroup.visible=false;this.editGroup.visible=true;this.grid.visible=true;
+    const group=new THREE.Group();
+    for(const inst of instances){const a=assets.find(x=>x.id===inst.assetId);if(!a?.asset.glbUrl)continue;const r=await this.instantiate(a.asset.kind,lookFromParams(a.asset.name,a.asset.params),a.asset.glbUrl);const root=new THREE.Group();root.name=inst.id;root.add(r.obj);root.position.fromArray(inst.position);root.rotation.set(...inst.rotation.map(v=>v*Math.PI/180) as [number,number,number]);root.scale.fromArray(inst.scale);shadowAll(root);group.add(root);}
+    if(token!==this.editToken)return;
+    this.editGroup.clear();this.editGroup.add(...[...group.children]);this.editorInstances=structuredClone(instances);
+    if(this.frame<5||this.camera.position.length()<15)this.camera.position.set(12,10,12);
+    this.controls?.target.set(0,1,0);
+  }
+  selectInstance(id:string|null,mode:"translate"|"rotate"|"scale",onChange:(id:string,t:Pick<SceneInstance,"position"|"rotation"|"scale">)=>void){this.transformCallback=onChange;this.transform?.setMode(mode);const obj=id?this.editGroup.getObjectByName(id):undefined;if(obj)this.transform?.attach(obj);else this.transform?.detach();}
+  async simulatePhysics(enabled:boolean){
+    this.transform?.detach();if(!enabled){this.simulating=false;for(const i of this.editorInstances){const o=this.editGroup.getObjectByName(i.id);if(o){o.position.fromArray(i.position);o.rotation.set(...i.rotation.map(v=>v*Math.PI/180) as [number,number,number]);}}return;}
+    if(!this.physicsReady)this.physicsReady=this.physics.init().catch(e=>{this.physicsReady=null;throw e;});await this.physicsReady;this.physics.reset();
+    for(const i of this.editorInstances){const o=this.editGroup.getObjectByName(i.id);if(!o)continue;const p=o.position.clone(),q=o.quaternion.clone();o.position.set(0,0,0);o.quaternion.identity();o.updateMatrixWorld(true);const b=new THREE.Box3().setFromObject(o),size=b.getSize(new THREE.Vector3()).multiplyScalar(.5),center=b.getCenter(new THREE.Vector3());o.position.copy(p);o.quaternion.copy(q);o.updateMatrixWorld(true);this.physics.add(i,{half:size.toArray(),center:center.toArray(),rotation:{x:q.x,y:q.y,z:q.z,w:q.w}});}
+    this.simulating=true;
+  }
+  setRenderQuality(quality:"mobile"|"high"|"ultra",exposure:number){if(!this.renderer)return;this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,quality==="mobile"?1:quality==="high"?1.5:2));this.renderer.toneMappingExposure=exposure;this.scene.traverse(o=>{if(o instanceof THREE.DirectionalLight&&o.castShadow){const n=quality==="mobile"?1024:quality==="high"?2048:4096;o.shadow.mapSize.set(n,n);o.shadow.map?.dispose();o.shadow.map=null;}});this.renderSize?.();}
 
   private place(obj: THREE.Object3D, step: number, assetId?: string) {
     shadowAll(obj);
@@ -653,7 +746,7 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
       for (const a of assets) {
         const look = lookFromValidated(a);
         const count =
-          a.kind === "building" ? Math.round(4 + a.placement!.density * 14) : a.kind === "nature" ? Math.round(10 + (a.placement?.density ?? 0.5) * 50) : 1;
+          a.kind === "building" ? Math.round(4 + (a.placement?.density ?? 0.5) * 14) : a.kind === "nature" ? Math.round(10 + (a.placement?.density ?? 0.5) * 50) : 1;
         const proto = await this.instantiate(a.kind, look, a.glbUrl);
         let placed = 0;
         for (let i = 0; i < count * 6 && placed < count; i++) {
@@ -801,7 +894,8 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
   }
 
   private updatePlaytest(dt: number, t: number) {
-    const p = this.playtest!;
+    const p = this.playtest;
+    if (!p) return;
     const k = this.keys;
     const fwd = Math.max(-1, Math.min(1, this.input.forward + (k.has("w") || k.has("z") || k.has("arrowup") ? 1 : 0) - (k.has("s") || k.has("arrowdown") ? 1 : 0)));
     const turn = Math.max(-1, Math.min(1, this.input.turn + (k.has("a") || k.has("q") || k.has("arrowleft") ? 1 : 0) - (k.has("d") || k.has("arrowright") ? 1 : 0)));
@@ -854,6 +948,13 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
   }
 
   dispose() {
+    ++this.inspectToken; ++this.editToken; ++this.modelToken;
+    this.physics.dispose();
+    this.transform?.dispose();
+    this.environmentTarget?.dispose();
+    window.removeEventListener("pointerup",this.onSculptUp);
+    this.renderer?.domElement.removeEventListener("pointerdown",this.onSculptDown);
+    this.renderer?.domElement.removeEventListener("pointermove",this.onSculptMove);
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("keyup", this.onKey);
     this.resizeObs?.disconnect();

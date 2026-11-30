@@ -37,6 +37,7 @@ export function useRefine() {
       const spec = SPECIALISTS.find((s) => s.id === v.specialistId);
       updateAsset(v.asset.id, (a) => ({
         ...a,
+        previousParams: structuredClone(a.params),
         params: applyChanges(a.params, r.color, r.secondaryColor, r.changes),
         status: v.mode === "correction" ? "correction_requested" : a.status === "validated" ? "validated" : "draft",
       }));
