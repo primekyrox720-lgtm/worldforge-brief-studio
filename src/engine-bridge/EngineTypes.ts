@@ -84,6 +84,18 @@ export interface AssetItem {
   glbUrl: string | null;
   fileName: string | null;
   history: AssetHistoryEntry[];
+  source?: { origin: "import" | "modeling" | "photo" | "catalog"; license?: string; url?: string };
+  previousParams?: AssetParams;
+}
+
+export interface SceneInstance {
+  id: string;
+  assetId: string;
+  name: string;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  physics: { mode: "fixed" | "dynamic" | "none"; mass: number; friction: number; restitution: number };
 }
 
 export interface AssetTabCategory {

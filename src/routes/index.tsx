@@ -1,7 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { BriefScreen } from "@/components/studio/BriefScreen";
 import { Studio } from "@/components/studio/Studio";
-import { useStudio } from "@/store/studio";
+import { useStudio, startAutosave } from "@/store/studio";
+import { useEffect } from "react";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/")({
   ssr: false,
@@ -20,5 +22,6 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   const bp = useStudio((s) => s.blueprint);
+  useEffect(() => startAutosave(() => toast.error("Sauvegarde impossible : vérifie l’espace disponible dans ton navigateur.")), []);
   return bp ? <Studio /> : <BriefScreen />;
 }

@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { analyzeBrief } from "@/lib/ai.functions";
 import { GTA_EXAMPLE_BRIEF, GTA_EXAMPLE_SEEDS, buildBlueprint, parseBriefLocally } from "@/engine-bridge/blueprint";
 import { useStudio } from "@/store/studio";
+import { ProjectLibrary } from "./ProjectLibrary";
 
 export function BriefScreen() {
   const [brief, setBrief] = useState("");
@@ -30,7 +31,7 @@ export function BriefScreen() {
         <span className="font-mono text-sm font-semibold tracking-wider">PAZ_26</span>
         <span className="text-xs text-muted-foreground">Studio de création open-world</span>
       </header>
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-5 py-10">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-5 py-10">
         <div>
           <p className="mb-2 font-mono text-xs uppercase tracking-[0.2em] text-primary">Project Parser</p>
           <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Décris ton jeu. Le studio s'organise.</h1>
@@ -61,6 +62,7 @@ export function BriefScreen() {
             </Button>
           </div>
         </div>
+        <ProjectLibrary />
       </main>
     </div>
   );
