@@ -27,11 +27,13 @@ import { allAssets, useStudio } from "@/store/studio";
 import { downloadBlob, storeModel } from "@/lib/studio/local-projects";
 import { convertFiles, MODEL_FORMATS } from "@/lib/studio/converter";
 import type { ModelPart, PhotoMode, Primitive } from "@/lib/studio/modeling";
+import { PhotoDiagnostic } from "./PhotoDiagnostic";
 
 interface ModelState {
   parts: ModelPart[];
   selected: string;
   photo: string | null;
+  photoFile: File | null;
   points: [number, number][];
   photoMode: PhotoMode;
   depth: number;
@@ -43,6 +45,7 @@ const useModeler = create<ModelState>((set) => ({
   parts: [],
   selected: "",
   photo: null,
+  photoFile: null,
   points: [],
   photoMode: "relief",
   depth: 0.3,
@@ -134,11 +137,17 @@ export function ModelingPanel({
     if (side === "tools") {
       const state = useModeler.getState();
       if (state.photo) URL.revokeObjectURL(state.photo);
-      state.set({ parts: [], selected: "", photo: null, points: [], reference: true });
+      state.set({ parts: [], selected: "", photo: null, photoFile: null, points: [], reference: true });
     }
   }, [projectId, side]);
   const update = (patch: Partial<ModelPart>) =>
     m.set({ parts: m.parts.map((p) => (p.id === m.selected ? { ...p, ...patch } : p)) });
+  const loadPhoto = (file: File) => {
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) { toast.error("Choisis une image JPG, PNG ou WebP."); return; }
+    if (file.size > 20_000_000) { toast.error("Image trop volumineuse : maximum 20 Mo."); return; }
+    if (m.photo) URL.revokeObjectURL(m.photo);
+    m.set({ photo: URL.createObjectURL(file), photoFile: file, points: [], reference: true, reconstructionKey: null });
+  };
   const save = async (download: boolean) => {
     if (!adapter || !photoReady) return;
     setBusy(true);
@@ -224,7 +233,7 @@ export function ModelingPanel({
             </div>
           ))}
         </div>
-        <div className="border-t border-border pt-4">
+        <div className="border-t border-border pt-4" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const file = e.dataTransfer.files[0]; if (file) loadPhoto(file); }}>
           <Button variant="outline" className="w-full" onClick={() => photoInput.current?.click()}>
             <ImagePlus /> Photo / Capture d’écran
           </Button>
@@ -235,10 +244,7 @@ export function ModelingPanel({
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) {
-                if (m.photo) URL.revokeObjectURL(m.photo);
-                m.set({ photo: URL.createObjectURL(f), points: [], reference: true });
-              }
+              if (f) loadPhoto(f);
               e.target.value = "";
             }}
           />
@@ -295,6 +301,7 @@ export function ModelingPanel({
               >
                 <ScanLine /> Rayon X · volume estimé
               </Button>
+              {m.photoFile && <PhotoDiagnostic key={m.photo} file={m.photoFile} adapter={adapter} />}
             </>
           )}
         </div>

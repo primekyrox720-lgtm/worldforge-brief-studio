@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChatThreadIdRouteImport } from './routes/chat.$threadId'
+import { Route as ApiPublicPhoto3dRouteImport } from './routes/api/public/photo-3d'
 import { Route as ApiPublicStudioChatRouteImport } from './routes/api/public/studio-chat'
 
 const IndexRoute = IndexRouteImport.update({
@@ -23,6 +24,11 @@ const ChatThreadIdRoute = ChatThreadIdRouteImport.update({
   path: '/chat/$threadId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicPhoto3dRoute = ApiPublicPhoto3dRouteImport.update({
+  id: '/api/public/photo-3d',
+  path: '/api/public/photo-3d',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicStudioChatRoute = ApiPublicStudioChatRouteImport.update({
   id: '/api/public/studio-chat',
   path: '/api/public/studio-chat',
@@ -32,30 +38,41 @@ const ApiPublicStudioChatRoute = ApiPublicStudioChatRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/chat/$threadId': typeof ChatThreadIdRoute
+  '/api/public/photo-3d': typeof ApiPublicPhoto3dRoute
   '/api/public/studio-chat': typeof ApiPublicStudioChatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/chat/$threadId': typeof ChatThreadIdRoute
+  '/api/public/photo-3d': typeof ApiPublicPhoto3dRoute
   '/api/public/studio-chat': typeof ApiPublicStudioChatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/chat/$threadId': typeof ChatThreadIdRoute
+  '/api/public/photo-3d': typeof ApiPublicPhoto3dRoute
   '/api/public/studio-chat': typeof ApiPublicStudioChatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/chat/$threadId' | '/api/public/studio-chat'
+  fullPaths:
+    '/' | '/chat/$threadId' | '/api/public/photo-3d' | '/api/public/studio-chat'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/chat/$threadId' | '/api/public/studio-chat'
-  id: '__root__' | '/' | '/chat/$threadId' | '/api/public/studio-chat'
+  to:
+    '/' | '/chat/$threadId' | '/api/public/photo-3d' | '/api/public/studio-chat'
+  id:
+    | '__root__'
+    | '/'
+    | '/chat/$threadId'
+    | '/api/public/photo-3d'
+    | '/api/public/studio-chat'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ChatThreadIdRoute: typeof ChatThreadIdRoute
+  ApiPublicPhoto3dRoute: typeof ApiPublicPhoto3dRoute
   ApiPublicStudioChatRoute: typeof ApiPublicStudioChatRoute
 }
 
@@ -75,6 +92,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatThreadIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/photo-3d': {
+      id: '/api/public/photo-3d'
+      path: '/api/public/photo-3d'
+      fullPath: '/api/public/photo-3d'
+      preLoaderRoute: typeof ApiPublicPhoto3dRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/studio-chat': {
       id: '/api/public/studio-chat'
       path: '/api/public/studio-chat'
@@ -88,6 +112,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChatThreadIdRoute: ChatThreadIdRoute,
+  ApiPublicPhoto3dRoute: ApiPublicPhoto3dRoute,
   ApiPublicStudioChatRoute: ApiPublicStudioChatRoute,
 }
 export const routeTree = rootRouteImport

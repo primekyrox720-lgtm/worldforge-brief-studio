@@ -50,7 +50,7 @@ export function Studio() {
 
   if (!bp) return null;
 
-  const tabs = [...bp.categories.map((c) => ({ id: c.id, name: c.name, icon: null as React.ReactNode })), {id:"model",name:"Modélisation",icon:<PencilRuler className="size-3.5"/>},{id:"convert",name:"Convertisseur",icon:<Upload className="size-3.5"/>},{id:"catalog",name:"Assets réalistes",icon:<Search className="size-3.5"/>},{id:"world",name:"Placement libre",icon:<Move className="size-3.5"/>},{id:"chat",name:"Chat du studio",icon:<MessageSquare className="size-3.5"/>}, { id: "agents", name: "Studio AI Specialists", icon: <Bot className="size-3.5" /> }, { id: "build", name: "Plan de construction & Assemblage monde", icon: <Hammer className="size-3.5" /> }];
+  const tabs = [...bp.categories.map((c) => ({ id: c.id, name: c.name, icon: null as React.ReactNode })), {id:"model",name:"Modélisation",icon:<PencilRuler className="size-3.5"/>},{id:"convert",name:"Convertisseur",icon:<Upload className="size-3.5"/>},{id:"catalog",name:"Assets réalistes",icon:<Search className="size-3.5"/>},{id:"world",name:"Placement libre",icon:<Move className="size-3.5"/>},{id:"preview",name:"Aperçu du jeu",icon:<Gamepad2 className="size-3.5"/>},{id:"chat",name:"Chat du studio",icon:<MessageSquare className="size-3.5"/>}, { id: "agents", name: "Studio AI Specialists", icon: <Bot className="size-3.5" /> }, { id: "build", name: "Plan de construction & Assemblage monde", icon: <Hammer className="size-3.5" /> }];
 
   return (
     <div className="flex h-dvh flex-col bg-background">
@@ -78,7 +78,7 @@ export function Studio() {
       </nav>
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[260px_minmax(0,1fr)_340px] lg:overflow-hidden">
         <aside className="order-2 min-h-0 overflow-y-auto border-border p-3 lg:order-1 lg:border-r">
-          {cat ? <AssetList categoryId={cat.id} /> : tab === "model" ? <ModelingPanel side="tools" adapter={adapter}/> : tab === "world" ? <ScenePanel side="list" adapter={adapter}/> : tab === "catalog" ? <p className="text-sm font-medium">Poly Haven · modèles scannés CC0</p> : tab === "convert" ? <p className="text-sm font-medium">Conversion locale · fichiers et textures</p> : tab === "chat" ? <ThreadLauncher/> : tab === "agents" ? <AgentRoster /> : <BuildSteps adapter={adapter} bp={bp} />}
+          {cat ? <AssetList categoryId={cat.id} /> : tab === "preview" ? <GamePreview adapter={adapter}/> : tab === "model" ? <ModelingPanel side="tools" adapter={adapter}/> : tab === "world" ? <ScenePanel side="list" adapter={adapter}/> : tab === "catalog" ? <p className="text-sm font-medium">Poly Haven · modèles scannés CC0</p> : tab === "convert" ? <p className="text-sm font-medium">Conversion locale · fichiers et textures</p> : tab === "chat" ? <ThreadLauncher/> : tab === "agents" ? <AgentRoster /> : <BuildSteps adapter={adapter} bp={bp} />}
         </aside>
         <section className="order-1 flex min-h-[55vh] flex-col gap-2 p-3 lg:order-2 lg:min-h-0">
           <EngineViewport onAdapter={setAdapter}>
@@ -87,11 +87,26 @@ export function Studio() {
           <ViewportBar adapter={adapter} playing={playing} setPlaying={setPlaying} />
         </section>
         <aside className="order-3 min-h-0 overflow-y-auto border-border p-3 lg:border-l">
-          {cat ? <Inspector adapter={adapter} categoryId={cat.id} /> : tab === "model" ? <ModelingPanel side="inspector" adapter={adapter}/> : tab === "world" ? <ScenePanel side="inspector" adapter={adapter}/> : tab === "convert" ? <ConverterPanel adapter={adapter}/> : tab === "catalog" ? <AssetResearch/> : tab === "chat" ? <p className="text-sm text-muted-foreground">Discussions et intentions conservées avec ce projet sur cet appareil.</p> : tab === "agents" ? <AgentsWorkbench /> : <BuildSummary bp={bp} />}
+          {cat ? <Inspector adapter={adapter} categoryId={cat.id} /> : tab === "preview" ? <div className="space-y-3"><h2 className="font-semibold">Session de test</h2><p className="text-xs text-muted-foreground">Personnage et véhicule : modèles placés dans le monde. Positions restaurées à la fin du test.</p><Button variant="outline" className="w-full" onClick={()=>setTab("world")}><Move/>Modifier le monde</Button></div> : tab === "model" ? <ModelingPanel side="inspector" adapter={adapter}/> : tab === "world" ? <ScenePanel side="inspector" adapter={adapter}/> : tab === "convert" ? <ConverterPanel adapter={adapter}/> : tab === "catalog" ? <AssetResearch/> : tab === "chat" ? <p className="text-sm text-muted-foreground">Discussions et intentions conservées avec ce projet sur cet appareil.</p> : tab === "agents" ? <AgentsWorkbench /> : <BuildSummary bp={bp} />}
         </aside>
       </div>
     </div>
   );
+}
+
+function GamePreview({adapter}:{adapter:IzGEngineAdapter|null}) {
+  const bp=useStudio(s=>s.blueprint);
+  const instances=useStudio(s=>s.instances);
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    if(!adapter)return;
+    let active=true;setLoading(true);
+    void adapter.showInstances(instances,allAssets(bp).map(asset=>({id:asset.id,asset:{name:asset.name,kind:asset.kind,glbUrl:asset.glbUrl,params:asset.params}})))
+      .catch(()=>toast.error("Impossible d’ouvrir le monde."))
+      .finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;adapter.stopPlaytest();};
+  },[adapter,bp,instances]);
+  return <div className="space-y-3"><h2 className="font-semibold">Aperçu du jeu</h2><p role="status" className="text-xs text-muted-foreground">{loading?"Chargement du monde…":`${instances.length} élément(s) placé(s)`}</p>{!instances.length&&<p className="text-xs text-warning">Aucun modèle placé dans le monde.</p>}<Button size="sm" variant="outline" className="w-full" onClick={()=>useStudio.getState().setTab("world")}><Move/>Placement libre</Button></div>;
 }
 
 function useSelectedAsset(categoryId: string): AssetItem | undefined {

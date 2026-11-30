@@ -685,9 +685,11 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
   async showInstances(instances:SceneInstance[],assets:{id:string;asset:InspectableAsset}[]){
     const token=++this.editToken; ++this.inspectToken;this.stopPlaytest();this.simulating=false;this.transform?.detach();this.inspectGroup.visible=false;this.worldGroup.visible=false;this.editGroup.visible=true;this.grid.visible=true;
     const group=new THREE.Group();
-    for(const inst of instances){const a=assets.find(x=>x.id===inst.assetId);if(!a?.asset.glbUrl)continue;const r=await this.instantiate(a.asset.kind,lookFromParams(a.asset.name,a.asset.params),a.asset.glbUrl);const root=new THREE.Group();root.name=inst.id;root.add(r.obj);root.position.fromArray(inst.position);root.rotation.set(...inst.rotation.map(v=>v*Math.PI/180) as [number,number,number]);root.scale.fromArray(inst.scale);shadowAll(root);group.add(root);}
+    for(const inst of instances){const a=assets.find(x=>x.id===inst.assetId);if(!a?.asset.glbUrl)continue;const r=await this.instantiate(a.asset.kind,lookFromParams(a.asset.name,a.asset.params),a.asset.glbUrl);const root=new THREE.Group();root.name=inst.id;root.userData['kind']=a.asset.kind;root.userData['look']=lookFromParams(a.asset.name,a.asset.params);root.add(r.obj);root.position.fromArray(inst.position);root.rotation.set(...inst.rotation.map(v=>v*Math.PI/180) as [number,number,number]);root.scale.fromArray(inst.scale);shadowAll(root);group.add(root);}
     if(token!==this.editToken)return;
     this.editGroup.clear();this.editGroup.add(...[...group.children]);this.editorInstances=structuredClone(instances);
+    this.colliders=[];
+    for(const inst of instances){const object=this.editGroup.getObjectByName(inst.id);if(object&&inst.physics.mode!=="none"&&object.userData['kind']!=="character"&&object.userData['kind']!=="vehicle"&&object.userData['kind']!=="ground")this.colliders.push(new THREE.Box3().setFromObject(object));}
     if(this.frame<5||this.camera.position.length()<15)this.camera.position.set(12,10,12);
     this.controls?.target.set(0,1,0);
   }
@@ -883,6 +885,14 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
   /* ----- playtest ----- */
   startPlaytest(mode: PlaytestMode): boolean {
     let target: { obj: THREE.Object3D; rig?: Rig; look: Look } | undefined = mode === "character" ? this.players.character : this.players.vehicle;
+    if(this.editGroup.visible){
+      const obj=this.editGroup.children.find(object=>object.userData['kind']===mode);
+      if(!obj)return false;
+      const instance=this.editorInstances.find(i=>i.id===obj.name);
+      if(!instance)return false;
+      target={obj,look:obj.userData['look'] as Look};
+      this.transform?.detach();
+    }
     if (!target) {
       // fallback: whatever is in the inspector
       const obj = this.inspectGroup.children[0];
@@ -896,6 +906,7 @@ export class ThreeDefaultAdapter implements IzGEngineAdapter {
   }
 
   stopPlaytest() {
+    if(this.playtest&&this.editGroup.visible){const instance=this.editorInstances.find(i=>i.id===this.playtest?.target.name);if(instance){this.playtest.target.position.fromArray(instance.position);this.playtest.target.rotation.set(...instance.rotation.map(v=>v*Math.PI/180) as [number,number,number]);}}
     this.playtest = null;
     this.keys.clear();
     this.input = { forward: 0, turn: 0, jump: false, boost: false };

@@ -1,4 +1,7 @@
 # Roadmap
+- [ ] Diagnostic vision automatique après dépôt ou sélection d’image, relance et priorités photoréalisme
+- [ ] Génération réelle image → GLB via Hugging Face et import GLB alternatif
+- [ ] Aperçu du monde placé et test jouable vérifiés
 - [x] Mode rayon X de l’atelier : silhouette de capture, faces arrière estimées, maillage fermé et export GLB vérifiés
 - [x] Studio Paz_26 : brief + analyse IA, onglets d'assets 3 zones, viewport, validation, plan de construction, mode test, export JSON
 - [x] Équipe "Studio AI Specialists" (6 agents) : panneau dédié + accès depuis chaque onglet + passe de micro-polissage mobile
