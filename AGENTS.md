@@ -31,3 +31,7 @@ use the editor.
 
 - Studio UI: one shared EngineViewport in src/components/studio/Studio.tsx; panels swap per tab. Why: a single WebGL context avoids remount costs on mobile.
 - Index route is ssr:false. Why: the Three.js engine touches window on mount.
+- Store project snapshots and converted model blobs in IndexedDB; recreate runtime URLs on restore. Why: browser blob URLs do not survive reloads.
+- Use one shared adapter for manual modeling, imports, inspection and scene instances; run rigid-body simulation through StudioPhysics. Why: every source must share placement and collision behavior without another WebGL context.
+- Chat threads have dedicated /chat/$threadId pages and local message history; stream gateway calls through a validated server route. Why: conversations must survive reloads without exposing credentials.
+- Keep photo reconstruction labeled as relief/extrusion/profile estimation and wireframe inspection, never recovery of hidden image data. Why: a single photo cannot reveal occluded geometry.

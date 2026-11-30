@@ -116,3 +116,9 @@ summary : une phrase en français décrivant ce qui a été appliqué. recommend
       return { result: null, error: "L'IA est indisponible pour le moment, réessaie dans un instant." };
     }
   });
+
+export const chooseCatalogAsset = createServerFn({method:"POST"})
+  .inputValidator(d=>z.object({name:z.string().max(200),kind:z.enum(KINDS),prompt:z.string().max(2000),candidates:z.array(z.object({id:z.string().max(120),name:z.string().max(200),tags:z.array(z.string().max(120)).max(30)})).max(40)}).parse(d))
+  .handler(async({data}):Promise<{id:string|null;reason:string}>=>{
+    try { const result=await callJson<{id:string|null;reason:string}>("Tu es responsable sourcing d’assets 3D réalistes. Choisis le modèle CC0 correspondant réellement à l’objet demandé parmi les candidats. Ne remplace JAMAIS un personnage par un meuble, un véhicule par un tonneau ni un bâtiment par un petit accessoire. Si aucun candidat ne représente ce type d’objet, retourne id:null avec une raison en français. Aucune invention de modèle ni URL.",JSON.stringify(data),"catalog_choice",{type:"object",additionalProperties:false,required:["id","reason"],properties:{id:{type:["string","null"]},reason:{type:"string"}}});return data.candidates.some(c=>c.id===result.id)?result:{id:null,reason:result.reason}; }catch{return {id:null,reason:"La sélection IA est indisponible. Tu peux choisir un modèle dans Assets réalistes."};}
+  });
