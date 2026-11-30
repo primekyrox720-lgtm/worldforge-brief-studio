@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- Studio UI: one shared EngineViewport in src/components/studio/Studio.tsx; panels swap per tab. Why: a single WebGL context avoids remount costs on mobile.
+- Index route is ssr:false. Why: the Three.js engine touches window on mount.
